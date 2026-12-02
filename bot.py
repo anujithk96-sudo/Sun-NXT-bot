@@ -63,7 +63,7 @@ def get_progress_hook(client, message):
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client, message):
     await message.reply_text(
-        "👋 Hello! Welcome to Sun NXT Downloader Bot.\n\n"
+        "👋 Hello! Welcome to Sun NXT & Zee5 Downloader Bot.\n\n"
         "Send any Sun NXT link, and you can download it as MP3 Audio or Video!"
     )
 
@@ -74,7 +74,7 @@ async def get_link(client, message):
     user_id = message.from_user.id
 
     # ലിങ്കിൽ sunnxt.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
-    if "sunnxt.com" in url:
+    if "sunnxt.com,sunnxt.com/suntv-kannada-serial,sunnxt.com/suntv,zee5.com" in url:
         USER_URLS[user_id] = url
         keyboard = InlineKeyboardMarkup([
             [
