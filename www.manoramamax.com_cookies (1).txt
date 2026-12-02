@@ -1,0 +1,30 @@
+# Netscape HTTP Cookie File
+# https://curl.haxx.se/rfc/cookie_spec.html
+# This is a generated file! Do not edit.
+
+.manoramamax.com	TRUE	/	FALSE	1802543201	_gcl_au	1.1.1174329031.1794767201
+.manoramamax.com	TRUE	/	FALSE	1830780171	l_aid	44b8a309-3c72-4cf9-9cc7-1fde65eb5c8b
+.manoramamax.com	TRUE	/	TRUE	1829916170	_scor_uid	b9273412e35041648b0f6d69876a89b1
+.manoramamax.com	TRUE	/	FALSE	1830780169	_ga	GA1.1.538968205.1794767202
+.manoramamax.com	TRUE	/	FALSE	1818095202	_pubcid	f99ff35c-6633-4511-b41e-fde8ce3070dc
+.manoramamax.com	TRUE	/	FALSE	1819547899	_cc_id	97d10bdcea616895117b692db536baef
+.manoramamax.com	TRUE	/	FALSE	1796221970	l_sid	f0dd41b1-5c23-42a4-a76f-fae4786c4319
+.manoramamax.com	TRUE	/	FALSE	1830780171	l_sidx	2
+www.manoramamax.com	FALSE	/	FALSE	1797083896	_sessionId_v3	%228d3a2882-c83d-4ae8-967c-a9e39d234f36%22
+www.manoramamax.com	FALSE	/	FALSE	1797083896	_boxId_v3	%22b92354e9-de31-33af-fc78-58bc247f298c%22
+.manoramamax.com	TRUE	/	TRUE	1828463203	__gads	ID=013d55284deffe60:T=1794767203:RT=1796219898:S=ALNI_MZH9tsAPVGoiZD4MuoeV4TjRyfYSg
+.manoramamax.com	TRUE	/	TRUE	1828463203	__gpi	UID=000015e1255fcdde:T=1794767203:RT=1796219898:S=ALNI_MYWx8gYMAn3B4qWXkmzNY9oRghXqw
+.manoramamax.com	TRUE	/	TRUE	1810319203	__eoi	ID=5b555299f0816fd0:T=1794767203:RT=1796219898:S=AA-AfjaztfR5k3MiX2_zTlBFCkuG
+www.manoramamax.com	FALSE	/	FALSE	1830779898	_im_vid	01M8VGS34Y2MSQTHME5YQXQGNH
+.manoramamax.com	TRUE	/	FALSE	1796306300	panoramaId_expiry	1796306299214
+.manoramamax.com	TRUE	/	FALSE	1796306300	panoramaId	31747b62b04d18f572a027cbff32a9fb927af475e957ed9393d48611704d44aa
+.manoramamax.com	TRUE	/	FALSE	1796306300	panoramaIdType	panoDevice
+.manoramamax.com	TRUE	/	TRUE	1830780137	moe_uuid	bcf5845d-ddef-4f62-8d5f-898549fc1a18
+.manoramamax.com	TRUE	/	FALSE	1829915900	cto_bundle	TPNrTF93THNGJTJCWFdtTmVna0E2OXRVcyUyQmxOQTFOZno4YVRoQVBGJTJCMlhYODdXckJjQ0tuU1hqaG9KRHg2JTJGMW9hYVBueDFGRWxnZERSeGEzUWY5TDZSVmFna2ZpSDNFNHVaYUFJVEtFVFRwZTkwam53QWZWJTJGaDZQWVVGYlQ0UzFkenhOVzZCJTJCcllmMFIzZiUyRmxqY0lBWmhLSWkyUSUzRCUzRA
+www.manoramamax.com	FALSE	/	FALSE	1798812136	l_did	616c84e6-a91a-57e1-b4b9-843d1ea069631423393552
+.manoramamax.com	TRUE	/	FALSE	1829916136	FCCDCF	%5Bnull%2Cnull%2Cnull%2Cnull%2Cnull%2Cnull%2C%5B%5B32%2C%22%5B%5C%2291589d95-65e0-4cca-a6d6-70b7cd958ca7%5C%22%2C%5B1794767202%2C552000000%5D%5D%22%5D%5D%5D
+.manoramamax.com	TRUE	/	FALSE	1827756137	FCNEC	%5B%5B%22AKsRol-auy4ZzU18tie8gA8qKjJ_yiVjxMw-_PdFDhrKCtaEDtTY1c4aa4X6izIJugVdJyy1VCTh-Imwocdz86Pch7-dR7x6Rw%3D%3D%22%5D%5D
+www.manoramamax.com	FALSE	/	FALSE	1797084139	_user-info_v3	%7B%22hasUserProfiles%22%3Atrue%2C%22isLoggedIn%22%3Atrue%2C%22expiryTime%22%3A1796241739069%7D
+www.manoramamax.com	FALSE	/	FALSE	1796255999	_firstVisit_v3	true
+.manoramamax.com	TRUE	/	FALSE	1830780170	_ga_D9073PF6T9	GS2.1.s1796219896$o2$g1$t1796220170$j30$l0$h0
+.manoramamax.com	TRUE	/	FALSE	1830780171	l_did	616c84e6-a91a-57e1-b4b9-843d1ea069631423393552
