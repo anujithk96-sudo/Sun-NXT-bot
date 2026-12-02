@@ -25,9 +25,9 @@ except RuntimeError:
     loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
-# Pyrogram ക്라이언트 initialization
+# Pyrogram ക്ലയന്റ് initialization
 app = Client(
-    "jiohotstar_bot",
+    "sunnxt_bot",
     api_id=API_ID,
     api_hash=API_HASH,
     bot_token=BOT_TOKEN
@@ -63,18 +63,18 @@ def get_progress_hook(client, message):
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client, message):
     await message.reply_text(
-        "👋 Hello! Welcome to JioHotstar Downloader Bot.\n\n"
-        "Send any JioHotstar link, and you can download it as MP3 Audio or Video!"
+        "👋 Hello! Welcome to Sun NXT Downloader Bot.\n\n"
+        "Send any Sun NXT link, and you can download it as MP3 Audio or Video!"
     )
 
-# https ലിങ്കുകൾ ഉൾപ്പെടെയുള്ള ഹോസ്റ്റാർ ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
+# https ലിങ്കുകൾ ഉൾപ്പെടെയുള്ള സൺ നെക്സ്റ്റ് ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
 @app.on_message(filters.text & filters.private & ~filters.command("start"))
 async def get_link(client, message):
     url = message.text.strip()
     user_id = message.from_user.id
 
-    # ലിങ്കിൽ hotstar.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
-    if "hotstar.com" in url:
+    # ലിങ്കിൽ sunnxt.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
+    if "sunnxt.com" in url:
         USER_URLS[user_id] = url
         keyboard = InlineKeyboardMarkup([
             [
@@ -85,9 +85,9 @@ async def get_link(client, message):
                 InlineKeyboardButton("📹 480p Video", callback_data="dl|video|480")
             ]
         ])
-        await message.reply_text("📥 JioHotstar link detected! Please select your required format:", reply_markup=keyboard)
+        await message.reply_text("📥 Sun NXT link detected! Please select your required format:", reply_markup=keyboard)
     else:
-        await message.reply_text("❌ Please send a valid JioHotstar link.")
+        await message.reply_text("❌ Please send a valid Sun NXT link.")
 
 # ഡൗൺലോഡ് പ്രോസസ്സ് ഹാൻഡ്‌ലർ
 @app.on_callback_query(filters.regex("^dl\|"))
@@ -142,13 +142,13 @@ async def download_media(client, callback_query: CallbackQuery):
             await client.send_audio(
                 chat_id=callback_query.message.chat.id,
                 audio=filename,
-                caption="🎵 Here is your JioHotstar MP3 Audio!"
+                caption="🎵 Here is your Sun NXT MP3 Audio!"
             )
         else:
             await client.send_video(
                 chat_id=callback_query.message.chat.id,
                 video=filename,
-                caption=f"📹 Here is your JioHotstar Video ({quality}p)!"
+                caption=f"📹 Here is your Sun NXT Video ({quality}p)!"
             )
 
         await status_msg.delete()
