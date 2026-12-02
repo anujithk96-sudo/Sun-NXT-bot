@@ -73,8 +73,8 @@ async def get_link(client, message):
     url = message.text.strip()
     user_id = message.from_user.id
 
-    # ലിങ്കിൽ sunnxt.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
-    if "sunnxt.com , https://www.sunnxt.com/suntv-kannada" in url:
+    # ലിങ്കിൽ sunnxt.com,sunnxt.com/suntv-kannada,sunnxt.com/suntv ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
+    if "sunnxt.com,sunnxt.com/suntv-kannada,sunnxt.com/suntv" in url:
         USER_URLS[user_id] = url
         keyboard = InlineKeyboardMarkup([
             [
