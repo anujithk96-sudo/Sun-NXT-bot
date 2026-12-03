@@ -27,7 +27,7 @@ except RuntimeError:
     loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
-# Pyrogram ക്라이언트 initialization
+# Pyrogram ക്라이ന്റിന്റെ initialization
 app = Client(
     "jiohotstar_bot",
     api_id=API_ID,
@@ -37,13 +37,10 @@ app = Client(
 
 
 # ==============================================================================
-# ഡൈനാമിക് ഫയൽ നെയിം & സീസൺ/എപ്പിസോഡ് ബിൽഡർ (ഏത് ഷോയ്ക്കും എപ്പിസോഡിനും)
+# ഡൈനാമിക് ഫയൽ നെയിം & സീസൺ/എപ്പിസോഡ് ബിൽഡർ
 # ==============================================================================
+
 def _slug_to_dotted_title(slug: str) -> str:
-    """
-    URL slug-നെ (ഉദാ: 'mazha-thorum-munpe' -> 'Mazha.Thorum.Munpe')
-    ഡോട്ട്-സെപ്പറേറ്റഡ് ടൈറ്റിൽ കേസ് ആക്കി മാറ്റുന്നു.
-    """
     if not slug:
         return ""
     words = [w for w in re.split(r"[-_\s]+", slug.strip()) if w]
@@ -51,10 +48,6 @@ def _slug_to_dotted_title(slug: str) -> str:
 
 
 def _format_season_episode(season_num, episode_num) -> str:
-    """
-    സീസൺ, എപ്പിസോഡ് നമ്പറുകളെ S01E488 പോലെയുള്ള ഫോർമാറ്റിലേക്ക് മാറ്റുന്നു.
-    എപ്പിസോഡ് നമ്പർ ചെറുതായാലും (E5) വലുതായാലും (E1240) കൃത്യമായി ഉൾക്കൊള്ളും.
-    """
     parts = []
     if season_num is not None and str(season_num).strip() != "":
         try:
@@ -66,7 +59,6 @@ def _format_season_episode(season_num, episode_num) -> str:
     if episode_num is not None and str(episode_num).strip() != "":
         try:
             e_val = int(re.findall(r"\d+", str(episode_num))[0])
-            # സാധാരണ 2 ഡിജിറ്റ് (E01) മുതൽ എത്ര വലിയ എപ്പിസോഡും (E488, E1200) ശരിയായി വരും
             parts.append(f"E{e_val:02d}" if e_val < 100 else f"E{e_val}")
         except (ValueError, IndexError):
             pass
@@ -75,10 +67,6 @@ def _format_season_episode(season_num, episode_num) -> str:
 
 
 def extract_show_and_episode_from_url(url: str) -> dict:
-    """
-    Hotstar URL-ൽ നിന്ന് ഷോയുടെ പേരും എപ്പിസോഡ് ടൈറ്റിലും വേർതിരിച്ചെടുക്കുന്നു.
-    ഉദാ: /shows/<show-slug>/<show-id>/<episode-slug>/<episode-id>/watch
-    """
     parsed = urlparse(url)
     segments = [seg for seg in parsed.path.split("/") if seg]
 
@@ -98,52 +86,106 @@ def extract_show_and_episode_from_url(url: str) -> dict:
     }
 
 
+def _valid_number(value):
+    """Metadata value integer ആണെങ്കിൽ മാത്രം സ്വീകരിക്കുക."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return int(value) if value >= 0 and value.is_integer() else None
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r"\d+", value):
+            return int(value)
+    return None
+
+
+def _find_number_in_metadata(data, keys):
+    """
+    yt-dlp / Hotstar metadata-യിലെ വിവിധ field പേരുകൾ പരിശോധിക്കുന്നു.
+    Nested metadata ആണെങ്കിലും തിരയുന്നു.
+    """
+    if isinstance(data, dict):
+        for key in keys:
+            if key in data:
+                number = _valid_number(data.get(key))
+                if number is not None:
+                    return number
+        for value in data.values():
+            found = _find_number_in_metadata(value, keys)
+            if found is not None:
+                return found
+    elif isinstance(data, (list, tuple)):
+        for value in data:
+            found = _find_number_in_metadata(value, keys)
+            if found is not None:
+                return found
+    return None
+
+
 def fetch_season_episode_details(url: str, info: dict) -> tuple:
     """
-    [ഡീറ്റെയിൽസ് എടുക്കുന്ന ഭാഗം]
-    ലിങ്കിൽ നേരിട്ട് ഇല്ലാത്ത Season, Episode നമ്പറുകൾ എടുക്കുന്നു.
-    1. ആദ്യം yt_dlp extract_info നൽകുന്ന info ഡിക്ഷണറിയിൽ season_number / episode_number ഉണ്ടോ എന്ന് നോക്കും.
-    2. ഇല്ലെങ്കിൽ, ഇവിടെ നിങ്ങളുടെ ഡീറ്റെയിൽസ് ഫെച്ച് ലോജിക് (API / പേജ് / മെറ്റാഡാറ്റ)
-       ചേർത്ത് (season_num, episode_num) റിട്ടേൺ ചെയ്യാം.
+    ആദ്യം yt-dlp നൽകുന്ന standard fields; തുടർന്ന് Hotstar-ന്റെ
+    seasonNo / episodeNo പോലുള്ള metadata fields; അവസാനം title-ൽ
+    വ്യക്തമായി രേഖപ്പെടുത്തിയിരിക്കുന്ന നമ്പറുകൾ മാത്രം.
+    നമ്പർ ഊഹിച്ച് സൃഷ്ടിക്കില്ല.
     """
-    season_num = info.get("season_number")
-    episode_num = info.get("episode_number")
+    season_keys = ("season_number", "seasonNo", "season_num", "seasonNumber")
+    episode_keys = ("episode_number", "episodeNo", "episode_num", "episodeNumber")
 
-    # ചിലപ്പോൾ title അല്ലെങ്കിൽ description-ൽ S01E488 / Episode 488 എന്നുണ്ടാകാം
-    combined_text = f"{info.get('title', '')} {info.get('description', '')}"
+    season_num = _find_number_in_metadata(info, season_keys)
+    episode_num = _find_number_in_metadata(info, episode_keys)
+
+    # Standard title / description-ൽ വ്യക്തമായ Season, Episode pattern.
+    text_parts = []
+    for key in ("title", "episode", "description", "alt_title", "display_id"):
+        value = info.get(key) if isinstance(info, dict) else None
+        if isinstance(value, str):
+            text_parts.append(value)
+    combined_text = " ".join(text_parts)
+
+    # S01E05, S1 E488 പോലുള്ള combined pattern.
+    combined = re.search(
+        r"\bS(?:eason)?\s*0*(\d+)\s*[-._ ]*E(?:p(?:isode)?)?\s*0*(\d+)\b",
+        combined_text,
+        re.IGNORECASE
+    )
+    if combined:
+        if season_num is None:
+            season_num = int(combined.group(1))
+        if episode_num is None:
+            episode_num = int(combined.group(2))
+
     if season_num is None:
-        m_season = re.search(r"(?:season|s)\s*0*(\d+)", combined_text, re.IGNORECASE)
-        if m_season:
-            season_num = int(m_season.group(1))
+        match = re.search(r"\bseason\s*0*(\d+)\b", combined_text, re.IGNORECASE)
+        if match:
+            season_num = int(match.group(1))
 
     if episode_num is None:
-        m_ep = re.search(r"(?:episode|ep|e)\s*0*(\d+)", combined_text, re.IGNORECASE)
-        if m_ep:
-            episode_num = int(m_ep.group(1))
-
-    # --- ഇവിടെ നിങ്ങളുടെ ലിങ്ക് തുറന്ന് ഡീറ്റെയിൽസ് എടുക്കുന്ന കോഡ് ചേർക്കാം ---
-    # ഉദാഹരണം:
-    # if season_num is None or episode_num is None:
-    #     season_num, episode_num = get_details_from_link(url)
-    # -----------------------------------------------------------------------
+        # "Episode 488", "Ep. 5", "E-1200" എന്നീ വ്യക്തമായ രൂപങ്ങൾ.
+        match = re.search(
+            r"\b(?:episode|ep\.?|e)\s*[-:#.]?\s*0*(\d+)\b",
+            combined_text,
+            re.IGNORECASE
+        )
+        if match:
+            episode_num = int(match.group(1))
 
     return season_num, episode_num
 
 
 def build_formatted_filename(url: str, info: dict, media_type: str, quality: str) -> str:
-    """
-    സ്ക്രീൻഷോട്ടിലെ മാതൃകയിൽ ഡൈനാമിക് ആയി ഫയൽ നെയിം (എക്സ്റ്റൻഷൻ ഇല്ലാതെ) നിർമ്മിക്കുന്നു:
-    ഉദാ: Mazha.Thorum.Munpe.S01E488.Aleena.Enjoys.a.Lovely.Outing.720p.HS.WEB-DL
-    """
     url_parts = extract_show_and_episode_from_url(url)
 
-    show_name = url_parts["show_name"] or _slug_to_dotted_title(info.get("series") or info.get("title") or "Hotstar.Show")
+    show_name = url_parts["show_name"] or _slug_to_dotted_title(
+        info.get("series") or info.get("title") or "Hotstar.Show"
+    )
     episode_title = url_parts["episode_title"] or _slug_to_dotted_title(info.get("episode") or "")
 
     season_num, episode_num = fetch_season_episode_details(url, info)
     se_tag = _format_season_episode(season_num, episode_num)
 
-    # ഓരോ ഭാഗവും കാലിയല്ലെങ്കിൽ മാത്രം ഡോട്ട് (.) ചേർത്ത് യോജിപ്പിക്കുന്നു
     name_chunks = [show_name]
     if se_tag:
         name_chunks.append(se_tag)
@@ -156,7 +198,6 @@ def build_formatted_filename(url: str, info: dict, media_type: str, quality: str
         name_chunks.extend([f"{quality}p", "HS", "WEB-DL"])
 
     raw_base = ".".join(chunk for chunk in name_chunks if chunk)
-    # ഫയൽ നെയിമിൽ വരാൻ പാടില്ലാത്ത അക്ഷരങ്ങൾ വൃത്തിയാക്കുന്നു
     clean_base = re.sub(r'[\\/*?:"<>|]+', "", raw_base)
     clean_base = re.sub(r"\.{2,}", ".", clean_base).strip(".")
     return clean_base
@@ -189,7 +230,7 @@ def get_progress_hook(client, message):
     return progress_hook
 
 
-# /start കമാൻഡ് (ഇംഗ്ലീഷിലുള്ള വെൽക്കം മെസ്സേജ്)
+# /start കമാൻഡ്
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client, message):
     await message.reply_text(
@@ -198,13 +239,12 @@ async def start_command(client, message):
     )
 
 
-# https ലിങ്കുകൾ ഉൾപ്പെടെയുള്ള ഹോസ്റ്റാർ ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
+# Hotstar ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
 @app.on_message(filters.text & filters.private & ~filters.command("start"))
 async def get_link(client, message):
     url = message.text.strip()
     user_id = message.from_user.id
 
-    # ലിങ്കിൽ hotstar.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
     if "hotstar.com" in url:
         USER_URLS[user_id] = url
         keyboard = InlineKeyboardMarkup([
@@ -225,7 +265,7 @@ async def get_link(client, message):
 @app.on_callback_query(filters.regex("^dl\|"))
 async def download_media(client, callback_query: CallbackQuery):
     data_parts = callback_query.data.split("|")
-    media_type = data_parts[1] # video അല്ലെങ്കിൽ audio
+    media_type = data_parts[1]
     quality = data_parts[2]
 
     user_id = callback_query.from_user.id
@@ -235,7 +275,6 @@ async def download_media(client, callback_query: CallbackQuery):
         await callback_query.message.edit_text("❌ Link expired. Please send the link again.")
         return
 
-    # ആദ്യം മെറ്റാഡാറ്റ/ഡീറ്റെയിൽസ് എടുത്ത് ഡൈനാമിക് ഫയൽ നെയിം തയ്യാറാക്കുന്നു
     base_opts = {}
     if os.path.exists("cookies.txt"):
         base_opts['cookiefile'] = "cookies.txt"
@@ -265,7 +304,6 @@ async def download_media(client, callback_query: CallbackQuery):
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
 
-    # cookies.txt ഫയൽ ഉണ്ടെങ്കിൽ ഉപയോഗിക്കുന്നു
     if os.path.exists("cookies.txt"):
         ydl_opts['cookiefile'] = "cookies.txt"
 
@@ -296,7 +334,6 @@ async def download_media(client, callback_query: CallbackQuery):
 
         await status_msg.delete()
 
-        # ഫയൽ ക്ലീനപ്പ്
         if os.path.exists(filename):
             os.remove(filename)
 
