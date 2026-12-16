@@ -29,7 +29,7 @@ asyncio.set_event_loop(loop)
 
 # Pyrogram ക്ലയന്റ് initialization
 app = Client(
-    "jiohotstar_bot",
+    "sunnxt_downloader_bot",
     api_id=API_ID,
     api_hash=API_HASH,
     bot_token=BOT_TOKEN
@@ -124,7 +124,7 @@ def _format_season_episode(season_num, episode_num) -> str:
 
 def extract_show_and_episode_from_url(url: str) -> dict:
     """
-    Hotstar URL-ൽ നിന്ന് ഷോയുടെ പേരും എപ്പിസോഡ് ടൈറ്റിലും വേർതിരിച്ചെടുക്കുന്നു.
+    Sun NXT URL-ൽ നിന്ന് ഷോയുടെ പേരും എപ്പിസോഡ് നമ്പറും വേർതിരിച്ചെടുക്കുന്നു.
     """
     parsed = urlparse(url)
     segments = [seg for seg in parsed.path.split("/") if seg]
@@ -132,31 +132,39 @@ def extract_show_and_episode_from_url(url: str) -> dict:
     show_slug = ""
     episode_slug = ""
 
-    if "shows" in segments:
-        idx = segments.index("shows")
-        if len(segments) > idx + 1:
-            show_slug = segments[idx + 1]
-        if len(segments) > idx + 3 and segments[idx + 3] != "watch":
-            episode_slug = segments[idx + 3]
+    # Sun NXT URL example:
+    # /suntv-malayalam-serial-kanyadaanam-nov-01-2026-episodeno1835-Nov01-2026/detail/...
+    if parsed.netloc.lower().endswith("sunnxt.com") and segments:
+        slug = segments[0]
+        slug = re.sub(r"^suntv-(?:malayalam|tamil|telugu|kannada|hindi)-serial-", "", slug, flags=re.IGNORECASE)
+        episode_match = re.search(r"episode(?:no)?[-_ ]*(\d+)", slug, re.IGNORECASE)
+        episode_number = int(episode_match.group(1)) if episode_match else None
+        show_slug = re.split(
+            r"-(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)-\d{1,2}-\d{4}|-episode(?:no)?[-_ ]*\d+",
+            slug,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0]
 
     return {
         "show_name": _slug_to_dotted_title(show_slug),
         "episode_title": _slug_to_dotted_title(episode_slug),
+        "episode_number": locals().get("episode_number"),
     }
 
 
 def build_formatted_filename(url: str, info: dict, media_type: str, quality: str, manual_season=None, manual_episode=None) -> str:
     """
     സീരിയലിന്റെ ഒറിജിനൽ പേരിന് തൊട്ടുപിന്നാലെ S01E188 ചേർത്ത് ഫയൽ നെയിം ഉണ്ടാക്കുന്നു:
-    ഉദാ: Mazha.Thorum.Munpe.S01E188.Aleena.Enjoys.a.Lovely.Outing.720p.HS.WEB-DL
+    ഉദാ: Kanyadaanam.E1835.720p.SNXT.WEB-DL
     """
     url_parts = extract_show_and_episode_from_url(url)
 
-    show_name = url_parts["show_name"] or _slug_to_dotted_title(info.get("series") or info.get("title") or "Hotstar.Show")
+    show_name = url_parts["show_name"] or _slug_to_dotted_title(info.get("series") or info.get("title") or "Sun.NXT.Show")
     episode_title = url_parts["episode_title"] or _slug_to_dotted_title(info.get("episode") or "")
 
     season_num = manual_season if manual_season is not None else info.get("season_number")
-    episode_num = manual_episode if manual_episode is not None else info.get("episode_number")
+    episode_num = manual_episode if manual_episode is not None else (info.get("episode_number") or url_parts.get("episode_number"))
 
     se_tag = _format_season_episode(season_num, episode_num)
 
@@ -168,9 +176,9 @@ def build_formatted_filename(url: str, info: dict, media_type: str, quality: str
         name_chunks.append(episode_title)
 
     if media_type == "audio":
-        name_chunks.extend(["MP3", "HS", "WEB-DL"])
+        name_chunks.extend(["MP3", "SNXT", "WEB-DL"])
     else:
-        name_chunks.extend([f"{quality}p", "HS", "WEB-DL"])
+        name_chunks.extend([f"{quality}p", "SNXT", "WEB-DL"])
 
     raw_base = ".".join(chunk for chunk in name_chunks if chunk)
     clean_base = re.sub(r'[\\/*?:"<>|]+', "", raw_base)
@@ -209,12 +217,12 @@ def get_progress_hook(client, message):
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client, message):
     await message.reply_text(
-        "👋 Hello! Welcome to JioHotstar Downloader Bot.\n\n"
-        "Send any JioHotstar link (optionally with Season & Episode like `URL S1 E188`), and you can download it as MP3 Audio or Video!"
+        "👋 Hello! Welcome to Sun NXT Downloader Bot.\n\n"
+        "Send any Sun NXT link (optionally with Season & Episode like `URL S1 E188`), and you can download it as MP3 Audio or Video!"
     )
 
 
-# https ലിങ്കുകൾ ഉൾപ്പെടെയുള്ള ഹോസ്റ്റാർ ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
+# Sun NXT ലിങ്കുകൾ ഓട്ടോമാറ്റിക്കായി തിരിച്ചറിയുന്ന ഹാൻഡ്‌ലർ
 @app.on_message(filters.text & filters.private & ~filters.command("start"))
 async def get_link(client, message):
     raw_text = message.text.strip()
@@ -222,8 +230,8 @@ async def get_link(client, message):
     url = parsed_input["url"]
     user_id = message.from_user.id
 
-    # ലിങ്കിൽ hotstar.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
-    if "hotstar.com" in url:
+    # ലിങ്കിൽ sunnxt.com ഉണ്ടോ എന്ന് പരിശോധിക്കുന്നു
+    if "sunnxt.com" in urlparse(url).netloc.lower():
         USER_DATA[user_id] = {
             "url": url,
             "season": parsed_input["season"],
@@ -241,11 +249,11 @@ async def get_link(client, message):
         se_preview = _format_season_episode(parsed_input["season"], parsed_input["episode"])
         info_line = f"\n📌 Detected: **{se_preview}**" if se_preview else ""
         await message.reply_text(
-            f"📥 JioHotstar link detected!{info_line}\nPlease select your required format:",
+            f"📥 Sun NXT link detected!{info_line}\nPlease select your required format:",
             reply_markup=keyboard
         )
     else:
-        await message.reply_text("❌ Please send a valid JioHotstar link.")
+        await message.reply_text("❌ Please send a valid Sun NXT link.")
 
 
 # ഡൗൺലോഡ് പ്രോസസ്സ് ഹാൻഡ്‌ലർ
