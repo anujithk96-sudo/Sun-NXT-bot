@@ -45,6 +45,8 @@ WV_UUID = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
 
 # Dictionary to store user data
 USER_DATA = {}
+CANCEL_REQUESTS = set()
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 # Set up event loop
 try:
@@ -104,6 +106,39 @@ def extract_pssh(mpd_text: str) -> str:
             return m.group(1)
         fallback = fallback or m.group(1)
     return fallback
+
+
+def clean_ansi(text_val) -> str:
+    return ANSI_ESCAPE_RE.sub("", str(text_val or "")).strip()
+
+
+def get_progress_bar(percentage) -> str:
+    clean_pct_str = clean_ansi(percentage).replace("%", "").strip()
+    match = re.search(r"(\d+(?:\.\d+)?)", clean_pct_str)
+    try:
+        pct = float(match.group(1)) if match else 0.0
+    except Exception:
+        pct = 0.0
+    pct = max(0.0, min(100.0, pct))
+    completed = 10 if pct >= 100.0 else int(pct // 10)
+    completed = max(0, min(10, completed))
+    return ("█" * completed) + ("░" * (10 - completed))
+
+
+def _resolve_downloaded_file(ydl, info, outtmpl_path: str) -> str:
+    requested = info.get("requested_downloads") or []
+    for item in requested:
+        candidate = item.get("filepath") or item.get("_filename")
+        if candidate and os.path.exists(candidate):
+            return candidate
+    candidate = info.get("_filename") or ydl.prepare_filename(info)
+    if candidate and os.path.exists(candidate):
+        return candidate
+    stem = os.path.splitext(candidate or outtmpl_path)[0]
+    for ext in (".mp4", ".mkv", ".webm", ".mov", ".m4a", ".mp3"):
+        if os.path.exists(stem + ext):
+            return stem + ext
+    return candidate
 
 
 # --------------------------------------------------------------------------- #
@@ -312,28 +347,37 @@ class SunNXT:
 
 
 # --------------------------------------------------------------------------- #
-# download processing (yt-dlp)
+# download processing (JioHotstar-style yt-dlp functions)
 # --------------------------------------------------------------------------- #
-def get_progress_hook(client, message):
+def get_progress_hook(client, message, user_id=0, title="Downloading"):
     last_update_time = 0
 
     def progress_hook(d):
         nonlocal last_update_time
-        if d['status'] == 'downloading':
+        if user_id and user_id in CANCEL_REQUESTS:
+            raise Exception("Task cancelled by user.")
+        status = d.get("status")
+        if status in ("downloading", "finished"):
             current_time = time.time()
-            if current_time - last_update_time > 3:
-                percentage = d.get('_percent_str', '0%').strip()
-                speed = d.get('_speed_str', 'N/A').strip()
-                eta = d.get('_eta_str', 'N/A').strip()
+            if status == "finished" or (current_time - last_update_time >= 2.5):
+                raw_pct = "100.0%" if status == "finished" else d.get("_percent_str", "0%")
+                percentage = clean_ansi(raw_pct) or ("100.0%" if status == "finished" else "0%")
+                speed = clean_ansi(d.get("_speed_str", "N/A")) or "N/A"
+                eta = clean_ansi(d.get("_eta_str", "00:00" if status == "finished" else "N/A")) or "N/A"
+                bar = get_progress_bar(percentage)
+                cancel_keyboard = InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✖️ Cancel Task", callback_data=f"cancel_dl_{user_id}")]
+                ])
                 try:
                     asyncio.run_coroutine_threadsafe(
                         message.edit_text(
-                            f"📥 Downloading...\n\n"
-                            f"📊 Percentage: {percentage}\n"
+                            f"📥 {title}...\n\n"
+                            f"[{bar}] {percentage}\n"
                             f"🚀 Speed: {speed}\n"
-                            f"⏱️ ETA: {eta}"
+                            f"⏱️ ETA: {eta}",
+                            reply_markup=cancel_keyboard if user_id else None,
                         ),
-                        client.loop
+                        client.loop,
                     )
                 except Exception:
                     pass
@@ -342,32 +386,108 @@ def get_progress_hook(client, message):
     return progress_hook
 
 
-def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, quality: str, client, status_msg) -> str:
+def get_upload_progress_hook(client, message, user_id=0, title="Uploading to Telegram"):
+    last_update_time = 0
+    start_time = time.time()
+
+    def progress_callback(current, total):
+        nonlocal last_update_time
+        if user_id and user_id in CANCEL_REQUESTS:
+            raise Exception("Task cancelled by user.")
+        current_time = time.time()
+        is_done = bool(total and total > 0 and current >= total)
+        if is_done or (current_time - last_update_time >= 2.5):
+            pct = (current / total * 100.0) if total and total > 0 else 0.0
+            pct = max(0.0, min(100.0, pct))
+            percentage_str = f"{pct:.1f}%"
+            bar = get_progress_bar(percentage_str)
+
+            elapsed = max(current_time - start_time, 0.001)
+            speed_bps = current / elapsed
+            if speed_bps >= 1024 * 1024:
+                speed_str = f"{speed_bps / (1024 * 1024):.2f} MB/s"
+            elif speed_bps >= 1024:
+                speed_str = f"{speed_bps / 1024:.1f} KB/s"
+            else:
+                speed_str = f"{speed_bps:.0f} B/s"
+
+            if is_done:
+                eta_str = "00:00"
+            elif speed_bps > 0 and total and total > current:
+                rem_sec = int((total - current) / speed_bps)
+                mins, secs = divmod(rem_sec, 60)
+                hours, mins = divmod(mins, 60)
+                eta_str = f"{hours:02d}:{mins:02d}:{secs:02d}" if hours else f"{mins:02d}:{secs:02d}"
+            else:
+                eta_str = "N/A"
+
+            cancel_keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton("✖️ Cancel Task", callback_data=f"cancel_dl_{user_id}")]
+            ])
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    message.edit_text(
+                        f"📤 {title}...\n\n"
+                        f"[{bar}] {percentage_str}\n"
+                        f"🚀 Speed: {speed_str}\n"
+                        f"⏱️ ETA: {eta_str}",
+                        reply_markup=cancel_keyboard if user_id else None,
+                    ),
+                    client.loop,
+                )
+            except Exception:
+                pass
+            last_update_time = current_time
+
+    return progress_callback
+
+
+def _run_ytdlp_download(
+    target_url: str,
+    base_filename: str,
+    media_type: str,
+    quality: str,
+    client,
+    status_msg,
+    user_id: int = 0,
+) -> str:
+    os.makedirs("downloads", exist_ok=True)
+    outtmpl_path = f"downloads/{base_filename}.%(ext)s"
+
     if media_type == "audio":
         ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': f'downloads/{base_filename}.%(ext)s',
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': 'mp3',
-                'preferredquality': '192',
+            "format": "bestaudio/best",
+            "outtmpl": outtmpl_path,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+            "progress_hooks": [get_progress_hook(client, status_msg, user_id, "Extracting MP3")],
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
             }],
-            'progress_hooks': [get_progress_hook(client, status_msg)],
         }
     else:
         ydl_opts = {
-            'format': f'bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best',
-            'outtmpl': f'downloads/{base_filename}.%(ext)s',
-            'progress_hooks': [get_progress_hook(client, status_msg)],
+            "format": f"bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best",
+            "outtmpl": outtmpl_path,
+            "noplaylist": True,
+            "nocheckcertificate": True,
+            "progress_hooks": [
+                get_progress_hook(client, status_msg, user_id, f"Downloading {quality}p Video")
+            ],
         }
 
-    os.makedirs("downloads", exist_ok=True)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        if user_id and user_id in CANCEL_REQUESTS:
+            raise Exception("Task cancelled by user.")
         info = ydl.extract_info(target_url, download=True)
-        filename = ydl.prepare_filename(info)
+        filename = _resolve_downloaded_file(ydl, info, outtmpl_path)
 
         if media_type == "audio":
-            filename = os.path.splitext(filename)[0] + ".mp3"
+            mp3_path = os.path.splitext(filename)[0] + ".mp3"
+            if os.path.isfile(mp3_path):
+                filename = mp3_path
 
     return filename
 
@@ -375,6 +495,17 @@ def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, qu
 # --------------------------------------------------------------------------- #
 # telegram bot handlers
 # --------------------------------------------------------------------------- #
+@app.on_callback_query(filters.regex("^cancel_dl_"))
+async def cancel_task_callback(client, callback_query: CallbackQuery):
+    user_id = callback_query.from_user.id
+    target_user_id = int(callback_query.data.split("_")[2])
+    if user_id == target_user_id:
+        CANCEL_REQUESTS.add(target_user_id)
+        await callback_query.answer("⚠️ Task cancellation requested...", show_alert=True)
+    else:
+        await callback_query.answer("❌ You are not authorized to cancel this task!", show_alert=True)
+
+
 @app.on_message(filters.command("start") & filters.private)
 async def start_command(client, message):
     await message.reply_text(
@@ -427,6 +558,7 @@ async def download_media(client, callback_query: CallbackQuery):
         return
 
     status_msg = await callback_query.message.edit_text("🔍 Extracting stream info...")
+    filename = None
 
     try:
         sxt = SunNXT(
@@ -460,6 +592,7 @@ async def download_media(client, callback_query: CallbackQuery):
             quality,
             client,
             status_msg,
+            user_id,
         )
 
         display_name = os.path.basename(filename)
@@ -469,22 +602,31 @@ async def download_media(client, callback_query: CallbackQuery):
             await client.send_audio(
                 chat_id=callback_query.message.chat.id,
                 audio=filename,
-                caption=f"🎵 {display_name}"
+                caption=f"🎵 {display_name}",
+                progress=get_upload_progress_hook(client, status_msg, user_id, "Uploading MP3 to Telegram"),
             )
         else:
             await client.send_video(
                 chat_id=callback_query.message.chat.id,
                 video=filename,
-                caption=f"📹 {display_name}"
+                caption=f"📹 {display_name}",
+                progress=get_upload_progress_hook(client, status_msg, user_id, "Uploading Video to Telegram"),
             )
 
         await status_msg.delete()
 
-        if os.path.exists(filename):
-            os.remove(filename)
-
     except Exception as e:
-        await status_msg.edit_text(f"❌ Download failed: {str(e)}")
+        if user_id in CANCEL_REQUESTS or "cancelled" in str(e).lower():
+            await status_msg.edit_text("❌ Task Cancelled successfully!")
+        else:
+            await status_msg.edit_text(f"❌ Download failed: {clean_ansi(e)}")
+    finally:
+        if filename and os.path.exists(filename):
+            try:
+                os.remove(filename)
+            except Exception:
+                pass
+        CANCEL_REQUESTS.discard(user_id)
 
 
 if __name__ == "__main__":
