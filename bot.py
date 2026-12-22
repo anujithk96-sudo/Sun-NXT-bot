@@ -28,6 +28,9 @@ API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 SUNNXT_CLIENT_ID = os.environ.get("SUNNXT_CLIENT_ID", "YOUR_CLIENT_KEY")
 SUNNXT_DEVICE_ID = os.environ.get("SUNNXT_DEVICE_ID", "YOUR_DEVICE_ID")
+# Optional Sun NXT session cookies (raw Cookie header value).
+# Set COOKIES in Termux environment; leave empty when not required.
+COOKIES = os.environ.get("COOKIES", "").strip()
 
 # Admin user IDs list
 ADMINS = [
@@ -131,6 +134,8 @@ class SunNXT:
             "ContentLanguage": "telugu",
             "Accept-Language": "en",
         }
+        if COOKIES:
+            self.headers["Cookie"] = COOKIES
 
     # ---------------- low level ---------------- #
     def _decrypt(self, data):
@@ -139,8 +144,12 @@ class SunNXT:
         return json.loads(raw.decode())
 
     async def _get_json(self, url, params=None, headers=None):
+        request_headers = dict(self.headers)
+        if headers:
+            request_headers.update(headers)
         async with aiohttp.ClientSession() as s:
-            async with s.get(url, params=params, headers=headers, proxy=self.proxy) as r:
+            async with s.get(url, params=params, headers=request_headers, proxy=self.proxy) as r:
+                r.raise_for_status()
                 return await r.json()
 
     # ---------------- title ---------------- #
@@ -354,12 +363,16 @@ def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, qu
             }],
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
+        if COOKIES:
+            ydl_opts['http_headers'] = {'Cookie': COOKIES}
     else:
         ydl_opts = {
             'format': f'bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best',
             'outtmpl': f'downloads/{base_filename}.%(ext)s',
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
+        if COOKIES:
+            ydl_opts['http_headers'] = {'Cookie': COOKIES}
 
     os.makedirs("downloads", exist_ok=True)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
