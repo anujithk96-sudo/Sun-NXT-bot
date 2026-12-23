@@ -5,7 +5,6 @@ import json
 import base64
 import asyncio
 import logging
-from base64 import b64encode
 from urllib.parse import urlparse
 
 import aiohttp
@@ -13,7 +12,6 @@ import unidecode
 import titlecase
 from Crypto.Cipher import AES
 from Crypto.Util import Padding
-from pywidevine.decrypt.wvdecrypt import WvDecrypt
 import yt_dlp
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
@@ -222,30 +220,16 @@ class SunNXT:
                             "or this is a show id - pass an episode / use series mode)")
         return mpd
 
-    # ---------------- keys ---------------- #
+    # ---------------- keys (pywidevine removed / skipped) ---------------- #
     async def _fetch_pssh(self, mpd_url):
         async with aiohttp.ClientSession() as s:
             async with s.get(mpd_url, headers={"User-Agent": "KAIOS/2.0"}, proxy=self.proxy) as r:
                 text = await r.text()
-        pssh = extract_pssh(text)
-        if not pssh:
-            raise Exception("PSSH not found in MPD")
-        return pssh
+        return extract_pssh(text)
 
     async def get_keys(self, content_id, mpd_url):
-        pssh = await self._fetch_pssh(mpd_url)
-        wv = WvDecrypt(pssh)
-        challenge = wv.get_challenge()
-
-        lic_url = f"{API}/licenseproxy/v3/modularLicense/?content_id={content_id}"
-        async with aiohttp.ClientSession() as s:
-            async with s.post(lic_url, data=challenge, headers=self.headers,
-                              timeout=aiohttp.ClientTimeout(total=10),
-                              proxy=self.proxy) as r:
-                lic = await r.read()
-
-        wv.update_license(b64encode(lic))
-        return [f"{k.kid.hex()}:{k.key.hex()}" for k in wv.start_process() if k.type == "CONTENT"]
+        logger.warning("pywidevine removed: skipping DRM key extraction and using cookie/direct download fallback.")
+        return []
 
     # ---------------- single (movie / episode) ---------------- #
     async def get_stream(self, content_id=None):
