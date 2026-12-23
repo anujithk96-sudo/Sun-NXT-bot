@@ -204,6 +204,15 @@ class SunNXT:
             params={"level": "devicemax", "fields": "contents,generalInfo"},
         )
         if not res.get("results"):
+            try:
+                series_title, eps = await self.get_series(self.show_id)
+                for ep in eps:
+                    if str(ep.get("contentId")) == str(content_id):
+                        return clean_title(unidecode.unidecode(ep["name"]))
+                if series_title:
+                    return clean_title(unidecode.unidecode(series_title))
+            except Exception:
+                pass
             raise Exception(f"No content found with id {content_id}")
 
         info = res["results"][0]["generalInfo"]
