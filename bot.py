@@ -107,6 +107,31 @@ def extract_pssh(mpd_text: str) -> str:
     return fallback
 
 
+async def verify_mpd_stream(mpd_url: str, headers: dict, proxy=None) -> dict:
+    """MPD URL accessible ആണോ എന്നും DRM/CENC ഉണ്ടോ എന്നും ചെക്ക് ചെയ്യുന്നു."""
+    parsed = urlparse(mpd_url)
+    if parsed.scheme not in ("http", "https"):
+        return {"ok": False, "drm": False, "reason": "Invalid MPD URL scheme"}
+
+    req_headers = {"User-Agent": "KAIOS/2.0"}
+    if headers.get("Cookie"):
+        req_headers["Cookie"] = headers["Cookie"]
+
+    timeout = aiohttp.ClientTimeout(total=15)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(mpd_url, headers=req_headers, proxy=proxy) as resp:
+            resp.raise_for_status()
+            text = await resp.text()
+
+    has_mpd = ("<MPD" in text) or ("<mpd" in text)
+    has_drm = ("cenc:pssh" in text.lower()) or (f"urn:uuid:{WV_UUID}" in text.lower())
+    return {
+        "ok": has_mpd,
+        "drm": has_drm,
+        "reason": "Valid MPD manifest" if has_mpd else "Response is not a valid MPD manifest",
+    }
+
+
 # --------------------------------------------------------------------------- #
 # main class
 # --------------------------------------------------------------------------- #
@@ -443,7 +468,16 @@ async def download_media(client, callback_query: CallbackQuery):
 
         raw_title = stream_info.get("title") or "SunNXT_Download"
         safe_base = re.sub(r'[\\/*?:"<>|]+', "", raw_title).strip() or "SunNXT_Download"
-        mpd_url = stream_info.get("mpd") or url
+        mpd_url = stream_info.get("mpd")
+        if not mpd_url:
+            raise Exception("MPD URL could not be extracted (Unsupported URL).")
+
+        await status_msg.edit_text(f"🔎 Checking MPD manifest for **{safe_base}**...")
+        mpd_check = await verify_mpd_stream(mpd_url, sxt.headers, sxt.proxy)
+        if not mpd_check["ok"]:
+            raise Exception(f"Unsupported MPD stream: {mpd_check['reason']}")
+        if mpd_check["drm"]:
+            raise Exception("DRM/Widevine protected MPD detected; yt-dlp cannot download without decryption keys.")
 
         await status_msg.edit_text(
             f"📥 Downloading **{safe_base}**..." if media_type == "video" else f"🎵 Extracting MP3 for **{safe_base}**..."
