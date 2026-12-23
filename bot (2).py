@@ -28,6 +28,52 @@ API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 SUNNXT_CLIENT_ID = os.environ.get("SUNNXT_CLIENT_ID", "YOUR_CLIENT_KEY")
 SUNNXT_DEVICE_ID = os.environ.get("SUNNXT_DEVICE_ID", "YOUR_DEVICE_ID")
+COOKIES = os.environ.get("COOKIES", "").strip()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+COOKIES_FILE = os.environ.get("COOKIES_FILE", os.path.join(BASE_DIR, "cookies.txt")).strip()
+
+
+def _load_cookies_from_file(cookie_path: str):
+    """
+    cookies.txt ഫയൽ പരിശോധിച്ച്:
+    - Netscape format ആണെങ്കിൽ (cookiefile_path, header_cookie_str) തിരികെ നൽകുന്നു
+    - Raw Cookie header format ആണെങ്കിൽ (None, header_cookie_str) തിരികെ നൽകുന്നു
+    """
+    if not cookie_path or not os.path.isfile(cookie_path):
+        return None, ""
+    try:
+        with open(cookie_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except Exception as e:
+        logger.warning(f"Failed reading cookies file {cookie_path}: {e}")
+        return None, ""
+
+    if not lines:
+        return None, ""
+
+    is_netscape = any(line.startswith("# Netscape HTTP Cookie File") for line in lines[:3])
+    pairs = []
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 7:
+            is_netscape = True
+            name = parts[5].strip()
+            value = parts[6].strip()
+            if name:
+                pairs.append(f"{name}={value}")
+        else:
+            pairs.append(line)
+
+    header_str = "; ".join(pairs).strip()
+    if is_netscape:
+        return cookie_path, header_str
+    return None, header_str
+
+
+COOKIES_NETSCAPE_FILE, FILE_COOKIES_HEADER = _load_cookies_from_file(COOKIES_FILE)
+EFFECTIVE_COOKIES = COOKIES or FILE_COOKIES_HEADER
 
 # Admin user IDs list
 ADMINS = [
@@ -131,6 +177,8 @@ class SunNXT:
             "ContentLanguage": "telugu",
             "Accept-Language": "en",
         }
+        if EFFECTIVE_COOKIES:
+            self.headers["Cookie"] = EFFECTIVE_COOKIES
 
     # ---------------- low level ---------------- #
     def _decrypt(self, data):
@@ -139,8 +187,11 @@ class SunNXT:
         return json.loads(raw.decode())
 
     async def _get_json(self, url, params=None, headers=None):
+        req_headers = dict(self.headers)
+        if headers:
+            req_headers.update(headers)
         async with aiohttp.ClientSession() as s:
-            async with s.get(url, params=params, headers=headers, proxy=self.proxy) as r:
+            async with s.get(url, params=params, headers=req_headers, proxy=self.proxy) as r:
                 return await r.json()
 
     # ---------------- title ---------------- #
@@ -150,6 +201,15 @@ class SunNXT:
             params={"level": "devicemax", "fields": "contents,generalInfo"},
         )
         if not res.get("results"):
+            try:
+                series_title, eps = await self.get_series(self.show_id)
+                for ep in eps:
+                    if str(ep.get("contentId")) == str(content_id):
+                        return clean_title(unidecode.unidecode(ep["name"]))
+                if series_title:
+                    return clean_title(unidecode.unidecode(series_title))
+            except Exception:
+                pass
             raise Exception(f"No content found with id {content_id}")
 
         info = res["results"][0]["generalInfo"]
@@ -201,6 +261,15 @@ class SunNXT:
     async def get_mpd(self, content_id):
         res = await self._get_json(f"{API}/content/v3/media/{content_id}/",
                                    headers=self.headers)
+        if not isinstance(res, dict) or "response" not in res:
+            reason = ""
+            if isinstance(res, dict):
+                reason = str(res.get("message") or res.get("error") or res.get("status") or res)
+            raise Exception(
+                "Sun NXT media response missing 'response'"
+                + (f": {reason}" if reason else "")
+            )
+
         data = self._decrypt(res["response"])
         if data.get("status") != "SUCCESS":
             raise Exception("Sun NXT refused this title: "
@@ -243,10 +312,22 @@ class SunNXT:
         """-> {"title": str, "mpd": str, "keys": ["kid:key", ...]}"""
         cid = str(content_id or self.episode_id or self.show_id)
         title = await self.get_title(cid)
-        mpd = await self.get_mpd(cid)
-        # DRM-protected streams are not decrypted by yt-dlp. Only pass through
-        # the manifest here; the downloader below is for clear/non-DRM streams.
-        return {"title": title, "mpd": mpd, "keys": []}
+        try:
+            mpd = await self.get_mpd(cid)
+        except Exception:
+            if self.show_id and str(cid) != str(self.show_id):
+                mpd = await self.get_mpd(str(self.show_id))
+                cid = str(self.show_id)
+            else:
+                raise
+
+        keys = []
+        try:
+            keys = await self.get_keys(cid, mpd)
+        except Exception as e:
+            logger.warning(f"Key extraction skipped/failed: {e}")
+
+        return {"title": title, "mpd": mpd, "keys": keys}
 
     # ---------------- series ---------------- #
     async def get_series(self, show_id=None):
@@ -344,6 +425,9 @@ def get_progress_hook(client, message):
 
 
 def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, quality: str, client, status_msg) -> str:
+    cookiefile_path, file_cookie_header = _load_cookies_from_file(COOKIES_FILE)
+    active_cookie_header = COOKIES or file_cookie_header
+
     if media_type == "audio":
         ydl_opts = {
             'format': 'bestaudio/best',
@@ -361,6 +445,11 @@ def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, qu
             'outtmpl': f'downloads/{base_filename}.%(ext)s',
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
+
+    if cookiefile_path:
+        ydl_opts['cookiefile'] = cookiefile_path
+    elif active_cookie_header:
+        ydl_opts['http_headers'] = {'Cookie': active_cookie_header}
 
     os.makedirs("downloads", exist_ok=True)
     try:
