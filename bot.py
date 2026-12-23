@@ -5,6 +5,7 @@ import json
 import base64
 import asyncio
 import logging
+from base64 import b64encode
 from urllib.parse import urlparse
 
 import aiohttp
@@ -12,6 +13,7 @@ import unidecode
 import titlecase
 from Crypto.Cipher import AES
 from Crypto.Util import Padding
+from pywidevine.decrypt.wvdecrypt import WvDecrypt
 import yt_dlp
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
@@ -29,6 +31,51 @@ SUNNXT_DEVICE_ID = os.environ.get("SUNNXT_DEVICE_ID", "YOUR_DEVICE_ID")
 # Optional Sun NXT session cookies (raw Cookie header value).
 # Set COOKIES in Termux environment; leave empty when not required.
 COOKIES = os.environ.get("COOKIES", "").strip()
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+COOKIES_FILE = os.environ.get("COOKIES_FILE", os.path.join(BASE_DIR, "cookies.txt")).strip()
+
+
+def _load_cookies_from_file(cookie_path: str):
+    """
+    cookies.txt ഫയൽ പരിശോധിച്ച്:
+    - Netscape format ആണെങ്കിൽ (cookiefile_path, header_cookie_str) തിരികെ നൽകുന്നു
+    - Raw Cookie header format ആണെങ്കിൽ (None, header_cookie_str) തിരികെ നൽകുന്നു
+    """
+    if not cookie_path or not os.path.isfile(cookie_path):
+        return None, ""
+    try:
+        with open(cookie_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except Exception as e:
+        logger.warning(f"Failed reading cookies file {cookie_path}: {e}")
+        return None, ""
+
+    if not lines:
+        return None, ""
+
+    is_netscape = any(line.startswith("# Netscape HTTP Cookie File") for line in lines[:3])
+    pairs = []
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 7:
+            is_netscape = True
+            name = parts[5].strip()
+            value = parts[6].strip()
+            if name:
+                pairs.append(f"{name}={value}")
+        else:
+            pairs.append(line)
+
+    header_str = "; ".join(pairs).strip()
+    if is_netscape:
+        return cookie_path, header_str
+    return None, header_str
+
+
+COOKIES_NETSCAPE_FILE, FILE_COOKIES_HEADER = _load_cookies_from_file(COOKIES_FILE)
+EFFECTIVE_COOKIES = COOKIES or FILE_COOKIES_HEADER
 
 # Admin user IDs list
 ADMINS = [
@@ -132,8 +179,8 @@ class SunNXT:
             "ContentLanguage": "telugu",
             "Accept-Language": "en",
         }
-        if COOKIES:
-            self.headers["Cookie"] = COOKIES
+        if EFFECTIVE_COOKIES:
+            self.headers["Cookie"] = EFFECTIVE_COOKIES
 
     # ---------------- low level ---------------- #
     def _decrypt(self, data):
@@ -220,16 +267,30 @@ class SunNXT:
                             "or this is a show id - pass an episode / use series mode)")
         return mpd
 
-    # ---------------- keys (pywidevine removed / skipped) ---------------- #
+    # ---------------- keys ---------------- #
     async def _fetch_pssh(self, mpd_url):
         async with aiohttp.ClientSession() as s:
             async with s.get(mpd_url, headers={"User-Agent": "KAIOS/2.0"}, proxy=self.proxy) as r:
                 text = await r.text()
-        return extract_pssh(text)
+        pssh = extract_pssh(text)
+        if not pssh:
+            raise Exception("PSSH not found in MPD")
+        return pssh
 
     async def get_keys(self, content_id, mpd_url):
-        logger.warning("pywidevine removed: skipping DRM key extraction and using cookie/direct download fallback.")
-        return []
+        pssh = await self._fetch_pssh(mpd_url)
+        wv = WvDecrypt(pssh)
+        challenge = wv.get_challenge()
+
+        lic_url = f"{API}/licenseproxy/v3/modularLicense/?content_id={content_id}"
+        async with aiohttp.ClientSession() as s:
+            async with s.post(lic_url, data=challenge, headers=self.headers,
+                              timeout=aiohttp.ClientTimeout(total=10),
+                              proxy=self.proxy) as r:
+                lic = await r.read()
+
+        wv.update_license(b64encode(lic))
+        return [f"{k.kid.hex()}:{k.key.hex()}" for k in wv.start_process() if k.type == "CONTENT"]
 
     # ---------------- single (movie / episode) ---------------- #
     async def get_stream(self, content_id=None):
@@ -336,6 +397,9 @@ def get_progress_hook(client, message):
 
 
 def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, quality: str, client, status_msg) -> str:
+    cookiefile_path, file_cookie_header = _load_cookies_from_file(COOKIES_FILE)
+    active_cookie_header = COOKIES or file_cookie_header
+
     if media_type == "audio":
         ydl_opts = {
             'format': 'bestaudio/best',
@@ -347,16 +411,17 @@ def _run_ytdlp_download(target_url: str, base_filename: str, media_type: str, qu
             }],
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
-        if COOKIES:
-            ydl_opts['http_headers'] = {'Cookie': COOKIES}
     else:
         ydl_opts = {
             'format': f'bestvideo[height<={quality}]+bestaudio/best[height<={quality}]/best',
             'outtmpl': f'downloads/{base_filename}.%(ext)s',
             'progress_hooks': [get_progress_hook(client, status_msg)],
         }
-        if COOKIES:
-            ydl_opts['http_headers'] = {'Cookie': COOKIES}
+
+    if cookiefile_path:
+        ydl_opts['cookiefile'] = cookiefile_path
+    elif active_cookie_header:
+        ydl_opts['http_headers'] = {'Cookie': active_cookie_header}
 
     os.makedirs("downloads", exist_ok=True)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
